@@ -1,0 +1,4 @@
+[submodule "KernelSU-Next"]
+	path = KernelSU-Next
+	url = https://github.com/raebaexxx/KernelSU-Next.git
+	branch = susfs-v2.4.0-v342
