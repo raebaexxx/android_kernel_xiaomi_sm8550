@@ -1993,6 +1993,25 @@ static int battery_psy_get_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
 		pval->intval = pst->prop[prop_id] * 1000;
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_FULL:
+		/*
+		 * The gauge on some packs never learns a full charge capacity
+		 * (fg1_qmax stays 0) and reports the nominal pack capacity,
+		 * which can be above the design capacity: 5000 vs 4820 mAh,
+		 * shown by Android as 103 % maximum capacity. Derive it from
+		 * the gauge's state of health instead, the value stock's
+		 * battery health screen shows.
+		 */
+		pval->intval = pst->prop[prop_id];
+		if (!read_property_id(bcdev, pst, BATT_SOH) &&
+		    !read_property_id(bcdev, pst, BATT_CHG_FULL_DESIGN)) {
+			u32 soh = pst->prop[BATT_SOH];
+			u32 design = pst->prop[BATT_CHG_FULL_DESIGN];
+
+			if (soh > 0 && soh <= 100 && design > 0)
+				pval->intval = div_u64((u64)design * soh, 100);
+		}
+		break;
 	case POWER_SUPPLY_PROP_TIME_TO_FULL_AVG:
 		pval->intval = (pst->prop[prop_id] * 60) > 65535 ?
 			-1 : (pst->prop[prop_id] * 60);
