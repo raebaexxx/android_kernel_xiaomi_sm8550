@@ -3803,7 +3803,6 @@ static void msm_geni_wakeup_work(struct work_struct *work)
 	if (!atomic_read(&port->check_wakeup_byte))
 		return;
 	uport = &port->uport;
-	reinit_completion(&port->wakeup_comp);
 	if (msm_geni_serial_power_on(uport)) {
 		atomic_set(&port->check_wakeup_byte, 0);
 		UART_LOG_DBG(port->ipc_log_rx, uport->dev,
@@ -3849,6 +3848,11 @@ static irqreturn_t msm_geni_wakeup_isr(int isr, void *dev)
 		return IRQ_HANDLED;
 	}
 
+	/*
+	 * Reset the completion before publishing the wake request, not in
+	 * the worker: a clock-on vote may complete it before the worker runs.
+	 */
+	reinit_completion(&port->wakeup_comp);
 	atomic_set(&port->check_wakeup_byte, 1);
 	queue_delayed_work(port->wakeup_irq_wq, &port->wakeup_irq_dwork, 0);
 	spin_unlock_irqrestore(&uport->lock, flags);
