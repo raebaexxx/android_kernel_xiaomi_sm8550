@@ -425,6 +425,8 @@ static DEFINE_MUTEX(susfs_mutex_lock_sus_path_uid_filter);
  * Protected by susfs_mutex_lock_sus_path_uid_filter.
  */
 static char *susfs_sus_path_app_strings = NULL;
+/* Monotonic generation counter for susfs_sus_path_app_strings, protected by susfs_mutex_lock_sus_path_uid_filter. */
+static u64 susfs_sus_path_uid_filter_gen = 0;
 /* Ensures that there is only one resolving thread running at the same time */
 static atomic_t susfs_sus_path_app_strings_running = ATOMIC_INIT(0);
 
@@ -612,6 +614,7 @@ void susfs_set_sus_path_uid_filter(void __user **user_info) {
 	struct cred *orig_cred = NULL;
 	size_t app_str_len = 0;
 	int err = 0;
+	bool renewing = false;
 	static bool is_uid_filter_set_before = false;
 
 	info = kvmalloc(sizeof(*info), GFP_KERNEL | __GFP_ZERO);
@@ -668,8 +671,6 @@ void susfs_set_sus_path_uid_filter(void __user **user_info) {
 		goto out_free_new_bitmap;
 	}
 
-	if (is_uid_filter_set_before)
-		SUSFS_LOGI("renewing the sus path uid filter\n");
 	err = susfs_parse_sus_path_app_names(info->app_strings, new_bitmap->bits, true);
 
 	susfs_restore_creds(orig_cred);
@@ -691,13 +692,19 @@ void susfs_set_sus_path_uid_filter(void __user **user_info) {
 	kvfree(susfs_sus_path_app_strings);
 	susfs_sus_path_app_strings = new_app_strings;
 	new_app_strings = NULL;
+	susfs_sus_path_uid_filter_gen++;
+	renewing = is_uid_filter_set_before;
 	if (!is_uid_filter_set_before)
 		is_uid_filter_set_before = true;
 	mutex_unlock(&susfs_mutex_lock_sus_path_uid_filter);
-	synchronize_rcu();
-	kfree_rcu(old_bitmap, rcu);
+	if (old_bitmap)
+		kfree_rcu(old_bitmap, rcu);
 
-	SUSFS_LOGI("the sus path uid filter is set\n");
+	if (renewing) {
+		SUSFS_LOGI("renewed the sus path uid filter\n");
+	} else {
+		SUSFS_LOGI("the sus path uid filter is set\n");
+	}
 	err = 0;
 
 out_free_new_bitmap:
@@ -726,6 +733,7 @@ static int susfs_sus_path_app_strings_worker(void *data) {
 	struct cred *orig_cred = NULL;
 	char *app_strings = NULL;
 	size_t app_str_len = 0;
+	u64 gen = 0;
 	int ret = 0;
 
 	/*
@@ -742,8 +750,10 @@ static int susfs_sus_path_app_strings_worker(void *data) {
 	if (susfs_sus_path_app_strings) {
 		app_str_len = strlen(susfs_sus_path_app_strings);
 		app_strings = kvmalloc(app_str_len + 1, GFP_KERNEL | __GFP_ZERO);
-		if (app_strings)
+		if (app_strings) {
 			memcpy(app_strings, susfs_sus_path_app_strings, app_str_len + 1);
+			gen = susfs_sus_path_uid_filter_gen;
+		}
 	}
 	mutex_unlock(&susfs_mutex_lock_sus_path_uid_filter);
 
@@ -760,16 +770,22 @@ static int susfs_sus_path_app_strings_worker(void *data) {
 		goto out_restore_creds;
 
 	/*
-	* The old bitmap is zeroed and the newly resolved uids are mapped into
-	* the new one, which is then published to the readers.
+	* Publish the newly resolved bitmap only if susfs_sus_path_app_strings
+	* was not updated while we were resolving UIDs.
 	*/
 	mutex_lock(&susfs_mutex_lock_sus_path_uid_filter);
-	old_bitmap = rcu_dereference_protected(sus_path_uid_filter_bitmap, lockdep_is_held(&susfs_mutex_lock_sus_path_uid_filter));
-	rcu_assign_pointer(sus_path_uid_filter_bitmap, new_bitmap);
-	new_bitmap = NULL;
+	if (gen == susfs_sus_path_uid_filter_gen) {
+		old_bitmap = rcu_dereference_protected(sus_path_uid_filter_bitmap, lockdep_is_held(&susfs_mutex_lock_sus_path_uid_filter));
+		rcu_assign_pointer(sus_path_uid_filter_bitmap, new_bitmap);
+		new_bitmap = NULL;
+	}
 	mutex_unlock(&susfs_mutex_lock_sus_path_uid_filter);
-	synchronize_rcu();
-	kfree_rcu(old_bitmap, rcu);
+	if (new_bitmap) {
+		SUSFS_LOGI("the sus path uid filter changed during resolve, discarding stale bitmap\n");
+		goto out_restore_creds;
+	}
+	if (old_bitmap)
+		kfree_rcu(old_bitmap, rcu);
 
 	SUSFS_LOGI("the uids of the sus path uid filter are resolved again\n");
 
@@ -1806,6 +1822,8 @@ static DEFINE_MUTEX(susfs_mutex_lock_priority_uid_filter);
  * Protected by susfs_mutex_lock_priority_uid_filter.
  */
 static char *susfs_priority_app_strings = NULL;
+/* Monotonic generation counter for susfs_priority_app_strings, protected by susfs_mutex_lock_priority_uid_filter. */
+static u64 susfs_priority_uid_filter_gen = 0;
 /* Ensures that there is only one resolving thread running at the same time */
 static atomic_t susfs_priority_app_strings_running = ATOMIC_INIT(0);
 
@@ -1993,6 +2011,7 @@ void susfs_set_priority_uid_filter(void __user **user_info) {
 	struct cred *orig_cred = NULL;
 	size_t app_str_len = 0;
 	int err = 0;
+	bool renewing = false;
 	static bool is_uid_filter_set_before = false;
 
 	info = kvmalloc(sizeof(*info), GFP_KERNEL | __GFP_ZERO);
@@ -2049,8 +2068,6 @@ void susfs_set_priority_uid_filter(void __user **user_info) {
 		goto out_free_new_bitmap;
 	}
 
-	if (is_uid_filter_set_before)
-		SUSFS_LOGI("renewing the priority uid filter\n");
 	err = susfs_parse_priority_app_names(info->app_strings, new_bitmap->bits, true);
 
 	susfs_restore_creds(orig_cred);
@@ -2072,13 +2089,19 @@ void susfs_set_priority_uid_filter(void __user **user_info) {
 	kvfree(susfs_priority_app_strings);
 	susfs_priority_app_strings = new_app_strings;
 	new_app_strings = NULL;
+	susfs_priority_uid_filter_gen++;
+	renewing = is_uid_filter_set_before;
 	if (!is_uid_filter_set_before)
 		is_uid_filter_set_before = true;
 	mutex_unlock(&susfs_mutex_lock_priority_uid_filter);
-	synchronize_rcu();
-	kfree_rcu(old_bitmap, rcu);
+	if (old_bitmap)
+		kfree_rcu(old_bitmap, rcu);
 
-	SUSFS_LOGI("the priority uid filter is set\n");
+	if (renewing) {
+		SUSFS_LOGI("renewed the priority uid filter\n");
+	} else {
+		SUSFS_LOGI("the priority uid filter is set\n");
+	}
 	err = 0;
 
 out_free_new_bitmap:
@@ -2107,6 +2130,7 @@ static int susfs_priority_app_strings_worker(void *data) {
 	struct cred *orig_cred = NULL;
 	char *app_strings = NULL;
 	size_t app_str_len = 0;
+	u64 gen = 0;
 	int ret = 0;
 
 	/*
@@ -2123,8 +2147,10 @@ static int susfs_priority_app_strings_worker(void *data) {
 	if (susfs_priority_app_strings) {
 		app_str_len = strlen(susfs_priority_app_strings);
 		app_strings = kvmalloc(app_str_len + 1, GFP_KERNEL | __GFP_ZERO);
-		if (app_strings)
+		if (app_strings) {
 			memcpy(app_strings, susfs_priority_app_strings, app_str_len + 1);
+			gen = susfs_priority_uid_filter_gen;
+		}
 	}
 	mutex_unlock(&susfs_mutex_lock_priority_uid_filter);
 
@@ -2141,16 +2167,22 @@ static int susfs_priority_app_strings_worker(void *data) {
 		goto out_restore_creds;
 
 	/*
-	 * The old bitmap is zeroed and the newly resolved uids are mapped into
-	 * the new one, which is then published to the readers.
+	 * Publish the newly resolved bitmap only if susfs_priority_app_strings
+	 * was not updated while we were resolving UIDs.
 	 */
 	mutex_lock(&susfs_mutex_lock_priority_uid_filter);
-	old_bitmap = rcu_dereference_protected(priority_uid_filter_bitmap, lockdep_is_held(&susfs_mutex_lock_priority_uid_filter));
-	rcu_assign_pointer(priority_uid_filter_bitmap, new_bitmap);
-	new_bitmap = NULL;
+	if (gen == susfs_priority_uid_filter_gen) {
+		old_bitmap = rcu_dereference_protected(priority_uid_filter_bitmap, lockdep_is_held(&susfs_mutex_lock_priority_uid_filter));
+		rcu_assign_pointer(priority_uid_filter_bitmap, new_bitmap);
+		new_bitmap = NULL;
+	}
 	mutex_unlock(&susfs_mutex_lock_priority_uid_filter);
-	synchronize_rcu();
-	kfree_rcu(old_bitmap, rcu);
+	if (new_bitmap) {
+		SUSFS_LOGI("the priority uid filter changed during resolve, discarding stale bitmap\n");
+		goto out_restore_creds;
+	}
+	if (old_bitmap)
+		kfree_rcu(old_bitmap, rcu);
 
 	SUSFS_LOGI("the uids of the priority uid filter are resolved again\n");
 
