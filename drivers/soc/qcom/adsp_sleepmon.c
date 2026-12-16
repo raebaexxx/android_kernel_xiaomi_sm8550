@@ -424,7 +424,7 @@ static int adspsleepmon_suspend_notify(struct notifier_block *nb,
 		 * TODO
 		 * Not acquiring mutex here, see if it is needed!
 		 */
-		pr_info("PM_POST_SUSPEND\n");
+		pr_debug("PM_POST_SUSPEND\n");
 		if (!g_adspsleepmon.audio_stats.num_sessions ||
 			(g_adspsleepmon.audio_stats.num_sessions ==
 				g_adspsleepmon.audio_stats.num_lpi_sessions)) {
