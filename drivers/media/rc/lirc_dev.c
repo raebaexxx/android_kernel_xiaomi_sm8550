@@ -19,7 +19,9 @@
 #include "rc-core-priv.h"
 #include <uapi/linux/lirc.h>
 
-#define LIRCBUF_SIZE	1024
+#define LIRCBUF_SIZE	4096
+/* Longest signal one write can send, same limit as Android's ConsumerIrService */
+#define LIRC_MAX_TX_DURATION	MS_TO_US(2000)
 
 static dev_t lirc_base_dev;
 
@@ -328,7 +330,7 @@ static ssize_t lirc_transmit(struct file *file, const char __user *buf,
 	}
 
 	for (i = 0; i < count; i++) {
-		if (txbuf[i] > IR_MAX_DURATION - duration || !txbuf[i]) {
+		if (txbuf[i] > LIRC_MAX_TX_DURATION - duration || !txbuf[i]) {
 			ret = -EINVAL;
 			goto out_kfree;
 		}
