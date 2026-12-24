@@ -3593,6 +3593,59 @@ static ssize_t smart_chg_show(struct class *c,
 
 static CLASS_ATTR_RW(smart_chg);
 
+/*
+ * The firmware's navigation mode stops charging the battery at a SOC limit but
+ * keeps the USB input on. Bits 16-23 hold the limit, bit 1 selects the mode and
+ * bit 0 enables it. A read returns bit 1 while the mode is active.
+ */
+#define SMART_CHG_NAVIGATION_EN		BIT(0)
+#define SMART_CHG_NAVIGATION		BIT(1)
+#define SMART_CHG_SOC_LIMIT_SHIFT	16
+/* Low enough to stop right away, but still lets an almost empty battery charge */
+#define CHARGE_BYPASS_SOC_LIMIT		10
+
+static ssize_t charge_bypass_store(struct class *c,
+					struct class_attribute *attr,
+					const char *buf, size_t count)
+{
+	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+						battery_class);
+	u32 msg = SMART_CHG_NAVIGATION;
+	bool val;
+	int rc;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	if (val)
+		msg |= SMART_CHG_NAVIGATION_EN |
+			(CHARGE_BYPASS_SOC_LIMIT << SMART_CHG_SOC_LIMIT_SHIFT);
+
+	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
+				XM_PROP_SMART_CHG, msg);
+	if (rc < 0)
+		return rc;
+
+	return count;
+}
+
+static ssize_t charge_bypass_show(struct class *c,
+					struct class_attribute *attr, char *buf)
+{
+	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+						battery_class);
+	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_XM];
+	int rc;
+
+	rc = read_property_id(bcdev, pst, XM_PROP_SMART_CHG);
+	if (rc < 0)
+		return rc;
+
+	return scnprintf(buf, PAGE_SIZE, "%u\n",
+			 !!(pst->prop[XM_PROP_SMART_CHG] & SMART_CHG_NAVIGATION));
+}
+static CLASS_ATTR_RW(charge_bypass);
+
 
 #if defined(CONFIG_MI_WIRELESS)
 static int write_wls_bin_prop_id(struct battery_chg_dev *bcdev, struct psy_state *pst,
@@ -5103,6 +5156,7 @@ static struct attribute *battery_class_attrs[] = {
 	&class_attr_shutdown_delay.attr,
 	&class_attr_shipmode_count_reset.attr,
 	&class_attr_smart_chg.attr,
+	&class_attr_charge_bypass.attr,
 	/*wireless charging node*/
 #if defined(CONFIG_MI_WIRELESS)
 	&class_attr_tx_mac.attr,
